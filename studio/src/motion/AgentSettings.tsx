@@ -3,12 +3,14 @@ import { Button } from 'open-design-ui/button';
 import * as tracking from './pageTracking';
 import { Tooltip } from "../components/ui/Tooltip";
 import { useEffect, useState } from 'react';
+import { editorProjectIdFromPath } from '../../../shared/spa-routes';
 import type { AgentChoice, AgentLaunch, LocalAgent } from '../../../shared/local-agents';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { Select } from '../components/ui/Select';
 import { Menu, MenuRadioGroup, MenuRadioItem } from '../components/ui/Menu';
 import { useToast } from '../hooks/useToast';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { ProviderAvatar, ModelAvatar, SettingsDialog, SettingsError, SettingsLoading } from './settingsPrimitives';
 import { gatewayRequest } from './gatewayClient';
@@ -17,6 +19,8 @@ import { notifyAgentsChanged, openAgentSettings, useLocalAgents } from './useLoc
 const authLabel = { 'signed-in': 'Signed in', 'signed-out': 'Sign-in required', unknown: 'Sign-in managed by Agent' };
 const agentIcon = (agent: LocalAgent) => ({ id: agent.icon, custom: false });
 const projectScope = () => {
+  const pathId = editorProjectIdFromPath(location.pathname);
+  if (pathId) return `?projectId=${encodeURIComponent(pathId)}`;
   const query = new URLSearchParams(location.search).get('project');
   if (query) return `?projectId=${encodeURIComponent(query)}`;
   try { const id = location.hash.match(/^#project\/([^?]+)/)?.[1]; return id ? `?projectId=${encodeURIComponent(decodeURIComponent(id))}` : ''; }
@@ -81,7 +85,12 @@ export function AgentLaunchDialog({ choice, agent, action, onClose }: { choice: 
   const [plan, setPlan] = useState<AgentLaunch | null>(null), [failed, setFailed] = useState(false), [busy, setBusy] = useState(false), [attempt, setAttempt] = useState(0);
   const body = { ...choice, action }, scope = projectScope();
   useEffect(() => { let active = true; setFailed(false); void gatewayRequest<AgentLaunch>(`settings/agents/${choice.agent}/prepare${scope}`, 'POST', body).then(value => { if (active) setPlan(value); }).catch(() => { if (active) setFailed(true); }); return () => { active = false; }; }, [attempt]);
-  async function copy(value: string) { try { await navigator.clipboard.writeText(value); toast.showToast(t('Copied to clipboard'), 'info'); } catch { toast.showToast(t('Could not copy. Select and copy the text manually.'), 'error'); } }
+  async function copy(value: string) {
+    try {
+      if (!(await copyTextToClipboard(value))) throw new Error('Clipboard copy failed');
+      toast.showToast(t('Copied to clipboard'), 'info');
+    } catch { toast.showToast(t('Could not copy. Select and copy the text manually.'), 'error'); }
+  }
   async function open() { setBusy(true); try { await gatewayRequest(`settings/agents/${choice.agent}/open${scope}`, 'POST', body); tracking.reportAgentSetting(choice.agent, 'open_terminal', 'success'); toast.showToast(t('Terminal opened. Continue in your Agent, then check its status here.'), 'info'); } catch (error) { tracking.reportAgentSetting(choice.agent, 'open_terminal', 'failure'); toast.showToast(error instanceof Error ? error.message : t('Could not open Agent'), 'error'); } finally { setBusy(false); } }
   return <SettingsDialog title={`${agent.label} · ${t(action === 'login' ? 'Sign in' : 'Use in this project')}`} onClose={onClose}><div className="om-agent-connection">{failed ? <SettingsError retry={() => setAttempt(value => value + 1)} /> : !plan ? <SettingsLoading /> : <>
     <p className="om-muted">{t(action === 'login' ? agent.loginHint || 'Complete sign-in in the terminal, then return here and check again.' : 'Open your Agent in this project and paste the connection instruction. Your selected model is included.')}</p><pre className="om-code-block">{plan.command}</pre><div className="om-settings-actions"><Button variant="ghost" className="om-button h-auto" data-primary disabled={busy} onClick={() => void open()}>{t('Open terminal')}</Button><Button variant="ghost" className="om-button h-auto" onClick={() => void copy(plan.command)}>{t('Copy command')}</Button></div>

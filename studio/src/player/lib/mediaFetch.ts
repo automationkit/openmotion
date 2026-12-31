@@ -1,3 +1,5 @@
+import { captureBrowserException } from "@openmotion/observability/browser";
+
 export type MediaReader = "probe" | "thumbnail";
 
 const describe = (
@@ -55,7 +57,7 @@ function rangesReadable(init: RequestInit | undefined, response: Response): bool
   return response.status === 206 && asked !== undefined && shown === asked;
 }
 
-const isAbort = (error: unknown) => (error as { name?: unknown } | null)?.name === "AbortError";
+export const isMediaReadAbort = (error: unknown) => (error as { name?: unknown } | null)?.name === "AbortError";
 
 function networkCode(error: unknown): string {
   const cause = (error as { cause?: { code?: unknown } } | null)?.cause;
@@ -65,7 +67,7 @@ function networkCode(error: unknown): string {
 }
 
 const typedFailure = (reader: MediaReader, error: unknown, start: number) =>
-  isAbort(error) ? error : new MediaFetchError(reader, null, networkCode(error), start);
+  isMediaReadAbort(error) ? error : new MediaFetchError(reader, null, networkCode(error), start);
 
 /**
  * A stalled body ignores every signal, so a silent one is aborted. The wait for the answer is not
@@ -100,10 +102,14 @@ function watchedRequest(reader: MediaReader, parents: readonly AbortSignal[], en
       void pending.then(resolve, reject).finally(() => clearTimeout(timer));
     });
   };
-  const failure = (error: unknown, start: number) =>
-    stalled
-      ? new MediaFetchError(reader, null, "stalled", start)
-      : typedFailure(reader, error, start);
+  const failure = (error: unknown, start: number) => {
+    if (stalled) return new MediaFetchError(reader, null, "stalled", start);
+    // A cancelled fetch or body read can reject with TypeError instead of AbortError.
+    if (reader === "probe" && controller.signal.aborted && !isMediaReadAbort(error)) {
+      return new DOMException("Media probe cancelled", "AbortError");
+    }
+    return typedFailure(reader, error, start);
+  };
   return { signal: controller.signal, wait, done, failure, end };
 }
 
@@ -172,7 +178,7 @@ function typedResponse(response: Response, asked: number, request: WatchedReques
  * Options for a mediabunny `UrlSource`. Its default retries a same-origin network failure
  * forever and logs a bare `TypeError` each time; these retry twice and fail with a MediaFetchError.
  */
-export function mediaUrlSourceOptions(reader: MediaReader) {
+export function mediaUrlSourceOptions(reader: MediaReader, requireBoundedRanges = false) {
   // Per start byte: a resume asks for a new start, while asking for one again uses its budget up.
   const failuresByStart = new Map<number | null, number>();
   const inFlightReads = new AbortController();
@@ -181,7 +187,7 @@ export function mediaUrlSourceOptions(reader: MediaReader) {
   const noteEtag = (response: Response) =>
     void (etag ??= response.headers.get("ETag") ?? undefined);
   const fetchFn = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const sent = ranges === "readable" ? boundedRange(init) : init;
+    const sent = requireBoundedRanges || ranges === "readable" ? boundedRange(init) : init;
     const asked = Number(rangeStart(sent, true) ?? 0);
     const request = watchedRequest(
       reader,
@@ -189,11 +195,22 @@ export function mediaUrlSourceOptions(reader: MediaReader) {
       { ended: (start) => failuresByStart.delete(start), atTarget: init?.signal },
     );
     const response = await typedFetch(reader, input, sent ?? {}, asked, request);
+    if (requireBoundedRanges && !rangesReadable(sent, response)) {
+      // A small complete object is safe. A large 200 (Range ignored), or a partial
+      // response whose total size is hidden by CORS, must not become a full download.
+      const size = response.headers.get("Content-Length");
+      if (response.status !== 200 || !size || !/^\d+$/.test(size) || Number(size) > THUMBNAIL_RANGE_BYTES) {
+        request.done();
+        void response.body?.cancel().catch(() => {});
+        throw new MediaFetchError(reader, response.status, "range-unavailable", asked);
+      }
+    }
     if (ranges !== "hidden") ranges = rangesReadable(sent, response) ? "readable" : "hidden";
     noteEtag(response);
     return typedResponse(response, asked, request);
   };
   const getRetryDelay = (_previousAttempts: number, error: unknown): number | null => {
+    if (reader === "probe" && isMediaReadAbort(error)) return null;
     const start = error instanceof MediaFetchError ? error.start : null;
     const failed = failuresByStart.get(start) ?? 0;
     const clientError =
@@ -210,7 +227,18 @@ export function mediaUrlSourceOptions(reader: MediaReader) {
   return { fetchFn, getRetryDelay, cancelReads, etagOf, maxCacheSize: POOLED_READER_CACHE_BYTES };
 }
 
+const reportedMediaFailures = new WeakSet<MediaFetchError>();
+
 export function reportMediaFetchFailure(error: unknown): void {
-  if (!(error instanceof MediaFetchError)) return;
+  if (!(error instanceof MediaFetchError) || reportedMediaFailures.has(error)) return;
+  reportedMediaFailures.add(error);
   console.warn(`[Studio] ${error.message}`);
+  // A failed awaited read is still a real media failure even though Mediabunny
+  // no longer emits a detached rejection when its read-ahead is disposed.
+  // Do not turn known optional thumbnail limits (where a fallback is normal)
+  // into new Sentry errors.
+  if ((error.status === null || error.status >= 400) &&
+      error.code !== "timeout" && error.code !== "range-unavailable") {
+    captureBrowserException(error, { area: "media_read", tags: { media_reader: error.reader } });
+  }
 }

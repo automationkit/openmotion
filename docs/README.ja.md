@@ -2,6 +2,10 @@
 
 <p align="center"><strong>Claude Motion と CapCut に代わるオープンソースの動画スタジオ</strong></p>
 
+> [!TIP]
+> **☁️ Node.js・FFmpeg・API キー設定不要 — ブラウザでそのまま [OpenMotion クラウド版](https://open-design.ai/studio/motion?utm_source=github&utm_medium=referral&utm_campaign=repo_to_cloud&utm_content=openmotion_top_ja) を体験。**
+> 参考動画から編集可能なモーションをすぐ生成し、ブランドキットを適用して MP4 を書き出せます。**[クラウド版を開く →](https://open-design.ai/studio/motion?utm_source=github&utm_medium=referral&utm_campaign=repo_to_cloud&utm_content=openmotion_top_ja)**
+
 <p align="center">
   <picture>
     <source type="image/webp" srcset="readme/capcut-claude-motion-cover.ja.webp">
@@ -21,13 +25,13 @@
   <a href="https://open-design.ai/ja/motion/"><img src="readme/badges/website.ja.svg" alt="OpenMotion 公式サイト" /></a>
   <a href="https://go.open-design.ai/?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=openmotion&amp;utm_content=readme_ja"><img src="readme/badges/opendesign-go.svg" alt="OpenDesign Go のモデル利用プラン" /></a>
   <a href="https://discord.com/invite/M7NnHS9gNa"><img src="readme/badges/discord.svg" alt="OpenMotion の Discord コミュニティに参加" /></a>
-  <a href="https://applink.feishu.cn/client/chat/chatter/add_by_link?link_token=b6cs46dc-acb2-48ed-941d-c45642ead841"><img src="readme/badges/feishu.svg" alt="OpenMotion の Feishu グループに参加" /></a>
+  <a href="https://applink.feishu.cn/client/chat/chatter/add_by_link?link_token=693u7bdb-f9f2-42b3-8622-03c0ce94e9c2"><img src="readme/badges/feishu.svg" alt="OpenMotion の Feishu グループに参加" /></a>
   <a href="https://x.com/OpenDesignHQ"><img src="readme/badges/x-opendesignhq.svg" alt="OpenDesign の公式 X アカウント @OpenDesignHQ" /></a>
   <a href="https://x.com/OpenDesignDevs"><img src="readme/badges/x-opendesigndevs.svg" alt="OpenDesign 開発チームの X アカウント @OpenDesignDevs" /></a>
   <a href="https://www.youtube.com/channel/UChtshixMhvtgBWzoD9R_Qfg"><img src="readme/badges/youtube.svg" alt="OpenDesign の YouTube チャンネル" /></a>
 </p>
 
-<p align="center"><a href="#quick-start">インストール</a> · <a href="#agent-wall">対応エージェント</a> · <a href="#showcase">用途と再現例</a> · <a href="#features">OpenMotion の特長</a> · <a href="#technical-guide">セットアップと技術資料</a> · <a href="#community">コミュニティ・貢献</a></p>
+<p align="center"><a href="#desktop-app">デスクトップアプリ</a> · <a href="#quick-start">インストール</a> · <a href="#agent-wall">対応エージェント</a> · <a href="#showcase">用途と再現例</a> · <a href="#features">OpenMotion の特長</a> · <a href="#technical-guide">セットアップと技術資料</a> · <a href="#community">コミュニティ・貢献</a></p>
 
 <div align="center">
 
@@ -44,6 +48,31 @@ OpenMotion は、**AI エージェントが動画制作の全工程を担うフ�
 - 🧩 **Motion.md** は、OpenMotion が定義した Markdown 形式です。カットの順番、尺、トランジションを記録し、ブランド動画の演出をプロジェクトと一緒に共有できます。
 - 🎛️ **画像・動画・音楽・音声。** GPT Image 2.6 で画像を、Seedance 2.5 で追加カットを作成。Suno で音楽を付け、Eleven v4 でナレーションを生成できます。[モデルと接続方法を見る](#model-wall)
 
+<a id="cloud-app"></a>
+
+### ☁️ OpenDesign Cloud ですぐに始める（おすすめ）
+
+ローカルへの Node.js や FFmpeg のインストール、API キー設定は不要です。**[OpenDesign Cloud](https://open-design.ai/studio/motion?utm_source=github&utm_medium=referral&utm_campaign=repo_to_cloud&utm_content=openmotion_cloud_ja)** を開くだけで、ホスト版 **Super Agent**（Motion、Game、Design、画像・動画・音声制作）をブラウザ上でそのまま使えます。
+
+**[OpenDesign Cloud を開く →](https://open-design.ai/studio/motion?utm_source=github&utm_medium=referral&utm_campaign=repo_to_cloud&utm_content=openmotion_cloud_ja)**
+
+---
+
+<a id="desktop-app"></a>
+
+### デスクトップアプリをダウンロード（macOS / Windows）
+
+クラウドファーストのネイティブデスクトップクライアント（`OpenDesign`）から OpenMotion Studio をそのまま利用できます。署名・Apple 公証済みの macOS インストーラーと Windows インストーラー、ローカルエージェントへの MCP 自動接続、自動アップデートを備えています。
+
+| プラットフォーム | インストーラー | 備考 |
+| --- | --- | --- |
+| **macOS（Apple Silicon · Intel）** | `OpenDesign-<version>-mac-arm64.dmg` / `OpenDesign-<version>-mac-x64.dmg` | 署名・Apple 公証済み |
+| **Windows（x64）** | `OpenDesign-Setup-<version>-win-x64.exe` / `OpenDesign-Portable-<version>-win-x64.exe` | インストーラー版（自動更新対応）・ポータブル版 |
+
+**[GitHub Releases からダウンロード（`desktop-v*`）→](https://github.com/nexu-io/openmotion/releases)**
+
+デスクトップ安定版は npm の `v*` リリースとは独立した `desktop-v<version>` タグで、`SHA256SUMS.txt` とともに公開されます。ソースから起動またはパッケージ化する場合は [desktop/](../desktop/) を参照してください。
+
 <a id="快速开始"></a> <a id="quick-start"></a>
 
 ### ChatGPT Marketplace からインストール
@@ -54,25 +83,25 @@ OpenMotion は、**AI エージェントが動画制作の全工程を担うフ�
 
 <a id="start-in-codex"></a>
 
-### エージェントでインストール
+### エージェントで接続（推奨：Cloud MCP）
 
-次の指示をコピーしてローカルエージェントに送り、OpenMotion をソースからセットアップします：
+次の指示をコピーしてエージェントに送り、Streamable HTTP MCP + OAuth 2.1 で OpenMotion Cloud に直接接続します（ローカルランタイムのインストールは不要です）：
 
 ```text
-https://github.com/nexu-io/openmotion/blob/main/docs/install.md を読み、手順に従って現在のエージェントに OpenMotion をインストールして接続してください。
+https://github.com/nexu-io/openmotion/blob/main/docs/install.md を読み、手順に従って現在のエージェントに OpenMotion を接続してください。
 ```
 
-セットアップ後、エージェントがローカルのテンプレートライブラリを開き、テンプレートを提案します。選択を確認してからプロジェクトを作成します。[ソースインストールガイド](install.md)
+OAuth 認証後、エージェントがクラウドのテンプレートライブラリを開き、厳選テンプレートカード 3 件を提案します。選択を確認してからプロジェクトを作成します。[Cloud MCP 接続ガイド](install.md)
 
-### 公開 npm アプリをインストール（任意）
+### 旧ローカルソース / 公開 npm アプリ（任意）
 
-上記のソースセットアップがリポジトリインストールの既定です。ビルド済み Studio と設定済みのオンラインテンプレートライブラリを含む公開アプリを明示的に選ぶ場合は、次の指示をローカルエージェントにコピーしてください：
+上記の Cloud MCP 接続が既定です。セルフホスト構成は [deploy/README.md](../deploy/README.md) を参照してください。ビルド済み Studio を含む公開 npm アプリを明示的に選ぶ場合は、次の指示をローカルエージェントにコピーしてください：
 
 ```text
 https://releases.open-design.ai/motion を読み、手順に従って現在のエージェントに公開 npm アプリをインストールして接続してください。
 ```
 
-[公開アプリのインストールとチャネルの選択](install.md)。公開バージョンはこのチェックアウトより古い場合があります。
+[旧ローカルソース・npm インストールテンプレート（アーカイブ）](templates/legacy-npm-install.md) · [npm インストールと診断](npm-installation.md)。公開バージョンはこのチェックアウトより古い場合があります。
 
 ### リポジトリをローカルで起動する
 
@@ -436,7 +465,7 @@ Brand Kit セクションには、ブランド情報、語り口、確認済み�
 
 > 「Motion.md の Brand Kit と確定済みの台本を使って、冒頭のビジュアル、挿入カット、BGM、ナレーションを生成してください。選んだ素材をプロジェクトに入れ、音と映像を合わせてから全編を見せてください。」
 
-[内蔵モデル一覧](../gateway/catalog.ts) · [プロバイダー設定とエンドポイントの登録](model-gateway.md)
+[内蔵モデル一覧](../src/services/model-gateway.ts) · [プロバイダー設定とエンドポイントの登録](model-gateway.md)
 
 <a id="technical-guide"></a>
 <a id="安装与技术文档"></a>
@@ -646,13 +675,13 @@ BYOA は既存の Agent クライアントを使い、素材ワークスペー�
 | 層 | 技術 | ソースの入口 |
 | --- | --- | --- |
 | **Studio と編集 UI** | React 19、TypeScript 5.9、Vite 6、Tailwind CSS 4、Zustand、CodeMirror、Dockview | [Studio ソース](../studio/src) · [Motion アプリ](../studio/src/motion/MotionApp.tsx) · [エディター開発](editor-fork.md) |
-| **アプリ実行環境** | CI で Node.js 26.11.1、ネイティブ HTTP、TypeScript 実行、ローカルファイル/JSON | [server.ts](../server.ts) · [workspace.ts](../workspace.ts) · [セッション設計](session-architecture.md) |
-| **エージェント接続** | ローカル stdio MCP、5 つの基本 Skills、生成したホストアダプター | [mcp.ts](../mcp.ts) · [phase1.ts](../phase1.ts) · [アダプター生成](../scripts/export-adapters.ts) |
-| **マルチモーダル生成** | Codex メディアアダプター、Atlas Cloud predictions、fal.ai キュー連携、永続化した生成ジョブ | [Gateway サービス](../gateway/service.ts) · [提供元アダプター](../gateway/providers.ts) · [モデルカタログ](../gateway/catalog.ts) |
-| **合成と動き** | HTML/CSS/JS、GSAP、固定版の合成エンジン、ネイティブのタイムライン/履歴 | [エンジン連携](../hyperframes.ts) · [テンプレートソース](../template-library) · [版管理アダプター](../phase1-versions.ts) |
+| **アプリ実行環境** | CI で Node.js 26.11.1、ネイティブ HTTP、TypeScript 実行、ローカルファイル/JSON | [server.ts](../server.ts) · [ワークスペース](../src/services/workspace-service.ts) · [セッション設計](session-architecture.md) |
+| **エージェント接続** | ローカル stdio MCP、5 つの基本 Skills、生成したホストアダプター | [MCP HTTP](../src/mcp/http-transport.ts) · [ツールディスパッチャ](../src/mcp/tool-dispatcher.ts) · [アダプター生成](../scripts/export-adapters.ts) |
+| **マルチモーダル生成** | Codex メディアアダプター、Atlas Cloud predictions、fal.ai キュー連携、永続化した生成ジョブ | [Gateway サービス](../src/services/model-gateway.ts) · [提供元アダプター](../src/services/opendesign-adapter.ts) · [モデルカタログ](../src/services/model-gateway.ts) |
+| **合成と動き** | HTML/CSS/JS、GSAP、固定版の合成エンジン、ネイティブのタイムライン/履歴 | [エンジン連携](../hyperframes.ts) · [テンプレートソース](../template-library) · [版管理履歴](../src/services/version-history-service.ts) |
 | **レンダリングとメディア** | Chromium、Puppeteer Core、FFmpeg、FFprobe | [レンダリングサービス](../server.ts) · [出力検証器](../scripts/verify-export.ts) · [ネイティブ実行環境のロック](../scripts/runtime-lock.json) |
 | **制作の知識** | Markdown、ソースパッケージ、プリセット、比較記録 | [Motion.md](motion-md.md) · [基本 Skills](../skills) · [コミュニティ Library](../library/README.md) |
-| **検証とパッケージ** | Node テスト、Vitest、Studio 検査、npm ロックファイル、明示的な配布一覧 | [テスト](../tests) · [Studio テスト](../studio/tests) · [CI](../.github/workflows/ci.yml) · [配布](../scripts/distribution.ts) |
+| **検証とパッケージ** | Node テスト、Vitest、Studio 検査、npm ロックファイル、明示的な配布一覧 | [テスト](../tests) · [Studio テスト](../studio/tests) · [CI](../.github/workflows/ci.yml) · [コンテナ構築](../deploy/Dockerfile) |
 | **公開と学習 — 計画中** | プラットフォームアダプター、予約、版に関連するフィードバックと検索。実装設計は今後 | [Studio の構想](product/studio-vision.md) |
 
 依存関係の固定は [package.json](../package.json)、[package-lock.json](../package-lock.json) と[実行環境のロック](../scripts/runtime-lock.json)にあります。モデルと第三者ライブラリは各自の条件を保ち、アプリは Apache-2.0 です。
@@ -662,7 +691,7 @@ BYOA は既存の Agent クライアントを使い、素材ワークスペー�
 | 得意分野 | 役立つ貢献 | 入口 |
 | --- | --- | --- |
 | **フロントエンドと操作** | タイムライン、素材生成 UI、アクセシビリティ、プレビューの改善 | [Studio](../studio/src) · [メディア生成 UI](../studio/src/motion/MediaGenerator.tsx) |
-| **AI とモデル基盤** | 共通のジョブ・素材フローで提供元アダプターやモデルプリセットを追加 | [Gateway 設計](product/media-generation-design.md) · [提供元アダプター](../gateway/providers.ts) |
+| **AI とモデル基盤** | 共通のジョブ・素材フローで提供元アダプターやモデルプリセットを追加 | [Gateway 設計](product/media-generation-design.md) · [提供元アダプター](../src/services/opendesign-adapter.ts) |
 | **エージェントと開発ツール** | ホストアダプター、Skill、リソースガイド、プロジェクト操作の改善 | [エージェントアダプター](agent-adapters.md) · [MCP 契約](mcp-phase1-tools.md) |
 | **動きとクリエイティブコード** | 実際の改編を添えた部品、ネイティブテンプレート、Motion.md パッケージ | [部品](../library/components/README.md) · [登録チェックリスト](../library/ENTRY_TEMPLATE.md) |
 | **動画とレンダリング** | 出力の信頼性、メディア処理、再現可能な検証の改善 | [エンジンの説明](hyperframes.md) · [出力検証器](../scripts/verify-export.ts) |
@@ -723,7 +752,7 @@ BYOA は既存の Agent クライアントを使い、素材ワークスペー�
 
 このリポジトリの名前は `nexu-io/html-anything` から [`nexu-io/openmotion`](https://github.com/nexu-io/openmotion) に変わりました。
 
-[OpenMotion 公式サイト](https://open-design.ai/ja/motion/) · [OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=openmotion&utm_content=readme_ja) · [Discord](https://discord.com/invite/M7NnHS9gNa) · [Feishu](https://applink.feishu.cn/client/chat/chatter/add_by_link?link_token=b6cs46dc-acb2-48ed-941d-c45642ead841) · [X @OpenDesignDevs](https://x.com/OpenDesignDevs) · [X @OpenDesignHQ](https://x.com/OpenDesignHQ) · [YouTube](https://www.youtube.com/channel/UChtshixMhvtgBWzoD9R_Qfg)
+[OpenMotion 公式サイト](https://open-design.ai/ja/motion/) · [OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=openmotion&utm_content=readme_ja) · [Discord](https://discord.com/invite/M7NnHS9gNa) · [Feishu](https://applink.feishu.cn/client/chat/chatter/add_by_link?link_token=693u7bdb-f9f2-42b3-8622-03c0ce94e9c2) · [X @OpenDesignDevs](https://x.com/OpenDesignDevs) · [X @OpenDesignHQ](https://x.com/OpenDesignHQ) · [YouTube](https://www.youtube.com/channel/UChtshixMhvtgBWzoD9R_Qfg)
 
 [**GitHub で OpenMotion にスターを付ける**](https://github.com/nexu-io/openmotion)
 

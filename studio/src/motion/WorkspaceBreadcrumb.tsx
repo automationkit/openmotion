@@ -5,10 +5,11 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { restoreWorkspaceSource, type WorkspaceSource } from '../utils/workspaceHistory';
 import { settingsSectionLabel } from './settingsMeta';
 import { readWorkspacePage } from './workspacePageRouting';
+import { modelHubLatestModel } from './modelHubMeta';
 
 function sourceLabel(href: string): string {
   const url = new URL(href);
-  const page = readWorkspacePage(url.search, url.hash);
+  const page = readWorkspacePage(url.search, url.hash, url.pathname);
   if (page.creators) return 'Creators';
   if (page.templates || page.template) return 'Template library';
   if (page.settings === 'mcp') return 'MCP';
@@ -18,7 +19,8 @@ function sourceLabel(href: string): string {
   if (page.scenarioHub) return 'Workflows';
   if (page.studio) return page.studio.scene.label;
   if (page.designScene) return 'Design Studio';
-  if (page.modelOverview || page.modelHub) return 'Model details';
+  if (page.modelHub) return modelHubLatestModel(page.modelHub) ?? 'Model details';
+  if (page.modelOverview) return 'Model details';
   if (page.specialty) return page.specialty.title;
   if (page.motion) return 'Motion Studio';
   if (page.skills) return 'Skills';

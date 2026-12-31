@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mountHost, cleanupMounted } from '../../components/ui/mountHost.testHelpers';
 import { TimelineEditProvider } from '../../contexts/TimelineEditContext';
 import { TimelineTrackAudioControls } from './TimelineTrackAudioControls';
+import { usePlayerStore } from '../store/playerStore';
 import type { TimelineElement } from '../store/timelineElement';
 
 const probe = vi.hoisted(() => vi.fn());
@@ -139,12 +140,30 @@ it('hides controls only when the source is confirmed silent and reevaluates repl
   let host!: HTMLElement;
   await act(async () => { host = mountHost(<Harness />); });
   expect(host.querySelector('button')).toBeNull();
+  const isCurrent = probe.mock.calls[0][1];
+  expect(isCurrent()).toBe(true);
   await act(async () => update(clip('media', 'video', { src: '/sound.mp4', volume: 0 })));
   expect(host.querySelector('button')).not.toBeNull();
+  expect(isCurrent()).toBe(false);
+  const replacement = probe.mock.calls[1][1];
+  cleanupMounted();
+  expect(replacement()).toBe(false);
 });
 
 it('retains unknown video controls if audio probing is unavailable', async () => {
   let host!: HTMLElement;
   await act(async () => { host = render([clip('unknown', 'video', { src: '/unavailable.mp4' })]); });
   expect(host.querySelector('[aria-label="Mute audio · Track"]')).not.toBeNull();
+});
+
+it('skips probing bare relative video paths until timelineProjectId is set', async () => {
+  usePlayerStore.setState({ timelineProjectId: null });
+  await act(async () => { render([clip('rel', 'video', { src: 'assets/clip.mp4', muted: true })]); });
+  expect(probe).not.toHaveBeenCalled();
+
+  await act(async () => {
+    usePlayerStore.getState().beginTimelineSession('proj-1');
+  });
+  expect(probe).toHaveBeenCalledWith('/api/projects/proj-1/preview/assets/clip.mp4', expect.any(Function));
+  usePlayerStore.setState({ timelineProjectId: null });
 });

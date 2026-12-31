@@ -1,3 +1,5 @@
+import { hasPendingHistoryTimeline } from "../timelineRestorePending";
+import { applyHeldTimelineChanges } from "../lib/isolatedTimelineEdits";
 import { useRef, useCallback, useEffect } from "react";
 import { usePlayerStore, liveTime, type TimelineElement } from "../store/playerStore";
 import { useMountEffect } from "../../hooks/useMountEffect";
@@ -5,6 +7,7 @@ import { usePlaybackKeyboard } from "./usePlaybackKeyboard";
 import { useTimelineSyncCallbacks } from "./useTimelineSyncCallbacks";
 import { useShadowPreviewReload } from "./useShadowPreviewReload";
 import { resolvePlaybackAdapter } from "./playbackAdapterResolution";
+import { createPreviewAdapter } from "../lib/previewAdapter";
 import { subscribePreviewFrame, transportAdapter } from "../store/previewFrameStore";
 import { clampToDuration } from "../lib/time";
 import { useTimelinePlayerLoop } from "./useTimelinePlayerLoop";
@@ -28,7 +31,12 @@ export {
 } from "../lib/playbackShortcuts";
 
 import type { PlaybackAdapter, IframeWindow } from "../lib/playbackTypes";
-import { releaseStaticSeekCache, type StaticSeekCacheEntry } from "../lib/playbackAdapter";
+import {
+  createBridgePlaybackAdapter,
+  releaseStaticSeekCache,
+  type BridgePlaybackAdapter,
+  type StaticSeekCacheEntry,
+} from "../lib/playbackAdapter";
 import { mergeTimelineElementsPreservingDowngrades } from "../lib/timelineDOM";
 import { findTimelineElementInIframe } from "../../hooks/timelineEditingHelpers";
 import { normalizeToZones } from "../components/timelineZones";
@@ -62,6 +70,8 @@ export function useTimelinePlayer({
 }: UseTimelinePlayerOptions = {}) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const rafRef = useRef<number>(0);
+  const metadataPass = useRef(0);
+  useEffect(() => () => { metadataPass.current++; }, []);
   const probeIntervalRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const pendingSeekRef = useRef<number | null>(null);
   const isRefreshingRef = useRef(false);
@@ -72,6 +82,7 @@ export function useTimelinePlayer({
   const lastTimelineMessageRef = useRef<number>(0);
   const staticSeekAdapterRef = useRef<StaticSeekCacheEntry | null>(null);
   const staticSeekWarnedRef = useRef(false);
+  const bridgeAdapterRef = useRef(new Map<HTMLIFrameElement, BridgePlaybackAdapter>());
 
   const { setIsPlaying, setCurrentTime, setDuration, requestTimelineReady, setElements } =
     usePlayerStore.getState();
@@ -81,7 +92,7 @@ export function useTimelinePlayer({
   const syncTimelineElements = useCallback(
     // fallow-ignore-next-line complexity
     (elements: TimelineElement[], nextDuration?: number) => {
-      if (hasTimelinePerformanceFixtureLease()) return;
+      if (hasTimelinePerformanceFixtureLease() || hasPendingHistoryTimeline(iframeRef.current)) return;
       const state = usePlayerStore.getState();
       const resolvedDuration = nextDuration ?? state.duration;
       // applyCachedSourceDurations re-applies the cached probe duration: re-derived
@@ -94,7 +105,7 @@ export function useTimelinePlayer({
         applyCachedSourceDurations(
           mergeTimelineElementsPreservingDowngrades(
             state.elements,
-            elements,
+            applyHeldTimelineChanges(iframeRef.current, elements),
             state.duration,
             resolvedDuration,
             (element) =>
@@ -127,6 +138,8 @@ export function useTimelinePlayer({
 
       // Asynchronously enrich media elements still missing sourceDuration
       // (header-only probe, cheap), applying each resolved value to the store.
+      const pass = ++metadataPass.current;
+      const epoch = state.timelineSessionEpoch;
       void probeMissingSourceDurations(
         mergedElements,
         state.timelineProjectId,
@@ -139,10 +152,27 @@ export function useTimelinePlayer({
             return { elements: patched };
           });
         },
+        () => pass === metadataPass.current && epoch === usePlayerStore.getState().timelineSessionEpoch,
       );
     },
     [setElements, requestTimelineReady, setDuration],
   );
+
+  const disposeBridgeAdapter = useCallback((retired?: HTMLIFrameElement | null) => {
+    if (retired) {
+      const cached = bridgeAdapterRef.current.get(retired);
+      if (cached) {
+        cached.dispose();
+        bridgeAdapterRef.current.delete(retired);
+      }
+    }
+    for (const [frame, cached] of bridgeAdapterRef.current) {
+      if (frame !== iframeRef.current && !frame.isConnected) {
+        cached.dispose();
+        bridgeAdapterRef.current.delete(frame);
+      }
+    }
+  }, []);
 
   const getAdapter = useCallback(
     (overrideIframe?: HTMLIFrameElement | null): PlaybackAdapter | null => {
@@ -151,6 +181,23 @@ export function useTimelinePlayer({
         const iframe = overrideIframe !== undefined ? overrideIframe : iframeRef.current;
         const win = iframe?.contentWindow as IframeWindow | null;
         if (!iframe || !win) return null;
+        const preview = createPreviewAdapter({ iframe });
+        if (preview.token) {
+          for (const [previousFrame, cached] of bridgeAdapterRef.current) {
+            if (previousFrame === iframe || previousFrame.isConnected) continue;
+            cached.dispose();
+            bridgeAdapterRef.current.delete(previousFrame);
+          }
+          const current = bridgeAdapterRef.current.get(iframe);
+          if (current?.token === preview.token) return current;
+          if (current) {
+            current.dispose();
+            bridgeAdapterRef.current.delete(iframe);
+          }
+          const adapter = createBridgePlaybackAdapter(preview);
+          bridgeAdapterRef.current.set(iframe, adapter);
+          return adapter;
+        }
         const adapter = resolvePlaybackAdapter(iframe, win, {
           cache: staticSeekAdapterRef,
           warned: staticSeekWarnedRef,
@@ -162,6 +209,11 @@ export function useTimelinePlayer({
     },
     [],
   );
+
+  useMountEffect(() => () => {
+    for (const adapter of bridgeAdapterRef.current.values()) adapter.dispose();
+    bridgeAdapterRef.current.clear();
+  });
 
   const setLoopStart = useCallback((seconds: number | null) => {
     try {
@@ -436,6 +488,7 @@ export function useTimelinePlayer({
     attachIframeShortcutListeners,
     applyPreviewAudioState,
     onPromoted: onShadowPromoted,
+    onRetiredIframe: disposeBridgeAdapter,
     onReloadFailed: onPreviewReloadFailed,
     handOverPlayback: (time, playing) => {
       // keepPlaying: move the playhead without the paused-seek audio scrub.
@@ -549,6 +602,7 @@ export function useTimelinePlayer({
   });
 
   const resetPlayer = useCallback(() => {
+    metadataPass.current++;
     stopRAFLoop();
     stopReverseLoop();
     cancelPendingLoad();

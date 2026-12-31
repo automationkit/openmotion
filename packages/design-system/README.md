@@ -20,7 +20,7 @@ It is a private source package in the standalone root application. The visual wo
 | `metadata.js` | Localized titles, descriptions, favicon links and social-card metadata; shared by generated HTML and Studio. |
 | `provider-icons.js`, `providers/` | Local provider artwork, explicit identity mapping and complete source/license metadata. |
 | `platform-icons.js`, `platforms/`, `react/PlatformIcon.tsx` | Local destination artwork for platform choices, with source versions and licenses. |
-| `react/RemixIcons.tsx`, `react/IconGlyph.tsx`, `loading.ts` | Shared React icons and loading artwork behavior. |
+| `react/RemixIcons.tsx`, `react/IconGlyph.tsx`, `react/ExternalProductMarks.tsx`, `loading.ts` | Shared React icons, external product marks ([notice](external-product-marks-NOTICE.md)) and loading artwork behavior. |
 | `brand/` | [Brandkit](brand/BRANDKIT.md), [motion art direction](brand/MOTION_DESIGN.md), logos and loading artwork. |
 | `index.html`, `catalog.*`, `token-model.js` | Standalone visual workbench and browser-safe token metadata. |
 | `generate.js`, `workbench/` | Package-owned token generation, local source-save server and deterministic tests. |
@@ -37,7 +37,7 @@ The source-save API is confined to this loopback server and accepts only existin
 
 Application-hosted `/design-system` remains a read-only static presentation of the same package, with draft preview/export but no source-write API. Saved styles reach downstream source consumers through their normal refresh, hot reload or rebuild; the workbench does not control those applications. Prebuilt installations require a new application build to incorporate source changes.
 
-Run `npm run design:test` at the repository root, or `npm test` inside this package, for source-save, conflict, HTTP boundary and standalone-copy checks. Also run `npm run design:check` and the applicable repository validation before submitting changes; contrast acceptance and browser inspection remain separate from source-save validation.
+Run `npm run design:test` at the repository root, or `npm test` inside this package, for source-save, conflict, HTTP boundary and standalone-copy checks. The symlink case is skipped on a host that cannot create symbolic links, such as Windows without Developer Mode or elevation, so run this check on macOS, Linux or CI when reviewing the symlink guard. Also run `npm run design:check` and the applicable repository validation before submitting changes; contrast acceptance and browser inspection remain separate from source-save validation.
 
 ## Consume the system
 
@@ -73,4 +73,4 @@ The Library's old Brandkit and art-direction paths are navigation entries. Brand
 
 ## Acknowledgements
 
-The interface retains the OpenDesign source attribution in [tokens.json](tokens.json) and [logo provenance](opendesign-logo-SOURCE.md). Studio-specific recipes retain their Hyperframes source history and [license](../../studio/LICENSE). [Remix Icon notice](remix-icon-NOTICE.txt), [icon license](remix-icon-LICENSE.txt) and [font notices](fonts/NOTICES.txt) remain alongside the original assets. [Provider artwork notices](providers/NOTICE.md) preserve the MIT-licensed Lobe Icons and Cherry Studio UI sources and the existing editor-mark provenance. [Platform artwork notices](platforms/NOTICE.md) record destination-icon sources and licenses. Tailwind is the existing root application's CSS compiler; this extraction adds no runtime dependency.
+The interface retains the OpenDesign source attribution in [tokens.json](tokens.json) and [logo provenance](opendesign-logo-SOURCE.md). Studio-specific recipes retain their Hyperframes source history and [license](../../studio/LICENSE). [Remix Icon notice](remix-icon-NOTICE.txt), [icon license](remix-icon-LICENSE.txt) and [font notices](fonts/NOTICES.txt) remain alongside the original assets. [Provider artwork notices](providers/NOTICE.md) preserve the MIT-licensed Lobe Icons and Cherry Studio UI sources and the existing editor-mark provenance. [Platform artwork notices](platforms/NOTICE.md) record destination-icon sources and licenses. [External product mark notice](external-product-marks-NOTICE.md) records provenance for the adapted Nano Banana 3 and HappyWan navigation marks. Tailwind is the existing root application's CSS compiler; this extraction adds no runtime dependency.

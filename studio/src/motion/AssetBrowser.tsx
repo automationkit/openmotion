@@ -1,3 +1,4 @@
+import './assets.css';
 import { Button } from 'open-design-ui/button';
 import { CreationEmblem, creationKinds } from './AssetCreationVisuals';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -14,6 +15,9 @@ import { AssetAudioPreview } from './AssetAudioPreview';
 import { AssetHoverVideo } from './AssetHoverVideo';
 import { SettingsDialog } from './settingsPrimitives';
 import { assetRequest } from './assetClient';
+import { buildLoginUrl } from './AccountSettings';
+import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation, readSwrCache, writeSwrCache } from './swrCache';
+import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
 export const assetKinds = [{ id: 'all', label: 'All assets', icon: 'folder-open-line' }, { id: 'image', label: 'Images', icon: 'image-line' }, { id: 'video', label: 'Videos', icon: 'movie-line' }, { id: 'audio', label: 'Audio', icon: 'music-2-line' }] as const;
 export type AssetKind = typeof assetKinds[number]['id'] | 'trash';
 export const AssetPreview = memo(function AssetPreview({ asset, version = assetVersion(asset)!, controls = false, previewing = false, autoPlay = false }: { asset: LibraryAsset; version?: AssetVersion; controls?: boolean; previewing?: boolean; autoPlay?: boolean }) {
@@ -35,6 +39,35 @@ function AssetPreviewContent({ asset, version, controls, previewing, autoPlay }:
       : <>{asset.modality === 'video' ? <><VideoFrameThumbnail src={src} fallbackLabel={t('Preview unavailable')} />{previewing && <AssetHoverVideo src={src} />}</> : <div className="om-asset-media-symbol"><RemixIcon name="music-2-line" size={40} /></div>}<MediaDurationBadge duration={version.duration} className="absolute top-2 right-2" /></>}
   </div>;
 }
+const assetTitleListeners = new Map<HTMLElement, (overflow: boolean) => void>();
+let sharedTitleResizeObserver: { ctor: typeof ResizeObserver; observer: ResizeObserver } | null = null;
+
+function flushAssetTitleMeasurements(targets?: Iterable<Element>) {
+  const nodes: HTMLElement[] = [];
+  if (targets) {
+    for (const target of targets) {
+      if (target instanceof HTMLElement && assetTitleListeners.has(target)) nodes.push(target);
+    }
+  }
+  const items = nodes.length > 0 ? nodes : [...assetTitleListeners.keys()];
+  // Batch all DOM layout reads before dispatching any React state updates.
+  const results = items.map(el => [el, el.scrollWidth > el.clientWidth] as const);
+  for (const [el, isOverflow] of results) {
+    assetTitleListeners.get(el)?.(isOverflow);
+  }
+}
+
+function getSharedTitleResizeObserver(): ResizeObserver {
+  if (!sharedTitleResizeObserver || sharedTitleResizeObserver.ctor !== ResizeObserver) {
+    sharedTitleResizeObserver?.observer.disconnect();
+    const observer = new ResizeObserver(entries => {
+      flushAssetTitleMeasurements(entries.length > 0 ? entries.map(entry => entry.target) : undefined);
+    });
+    sharedTitleResizeObserver = { ctor: ResizeObserver, observer };
+  }
+  return sharedTitleResizeObserver.observer;
+}
+
 function AssetTitle({ name }: { name: string }) {
   const ref = useRef<HTMLElement>(null), [overflow, setOverflow] = useState(false);
   useEffect(() => {
@@ -42,10 +75,19 @@ function AssetTitle({ name }: { name: string }) {
     if (!element) return;
     const measure = () => setOverflow(element.scrollWidth > element.clientWidth);
     measure();
-    const observer = new ResizeObserver(measure);
+    assetTitleListeners.set(element, setOverflow);
+    const observer = getSharedTitleResizeObserver();
     observer.observe(element);
     document.fonts?.addEventListener('loadingdone', measure);
-    return () => { observer.disconnect(); document.fonts?.removeEventListener('loadingdone', measure); };
+    return () => {
+      assetTitleListeners.delete(element);
+      observer.unobserve(element);
+      if (assetTitleListeners.size === 0 && sharedTitleResizeObserver?.observer === observer) {
+        observer.disconnect();
+        sharedTitleResizeObserver = null;
+      }
+      document.fonts?.removeEventListener('loadingdone', measure);
+    };
   }, [name]);
   return <Tooltip label={name} disabled={!overflow} wrap withinDialog><strong ref={ref}>{name}</strong></Tooltip>;
 }
@@ -54,11 +96,17 @@ export function useAssetBrowser({ kind, revision = 0, active = true, lockedSourc
   const [query, setQuery] = useState(''), [sourceState, setSource] = useState('all'), [sort, setSort] = useState('newest');
   const [audioKind, setAudioKind] = useState<'all' | AudioKind>('all');
   const source = lockedSource ?? sourceState;
-  const [result, setResult] = useState<{ key: string; assets: LibraryAsset[]; total: number; nextOffset: number | null }>();
-  const [error, setError] = useState(false), [loading, setLoading] = useState(true), [retry, setRetry] = useState(0), [page, setPage] = useState(0);
   const effectiveAudioKind = kind === 'audio' ? audioKind : 'all';
   const signature = `${kind}|${effectiveAudioKind}|${query}|${source}|${sort}|${revision}`;
+  const [page, setPage] = useState(0);
   const requestKey = `${signature}|${page}`;
+  const cacheable = page === 0 && !query.trim();
+  const cacheKey = `assets:${kind}:${effectiveAudioKind}:${source}:${sort}`;
+  const [result, setResult] = useState<{ key: string; assets: LibraryAsset[]; total: number; nextOffset: number | null } | undefined>(() => {
+    const cached = readSwrCache<{ assets: LibraryAsset[]; total: number; nextOffset: number | null }>('private', cacheKey);
+    return cached ? { ...cached, key: requestKey } : undefined;
+  });
+  const [error, setError] = useState(false), [authRequired, setAuthRequired] = useState(false), [loading, setLoading] = useState(() => !result), [retry, setRetry] = useState(0);
   // Keep the last settled collection visible while a new filter or tab request
   // is in flight. Skeleton cards are reserved for the initial load, so tab
   // changes do not flash a second loading surface over the existing gallery.
@@ -66,9 +114,38 @@ export function useAssetBrowser({ kind, revision = 0, active = true, lockedSourc
   const stale = Boolean(data && data.key !== requestKey);
   const [previous, setPrevious] = useState(signature);
   if (previous !== signature) { setPrevious(signature); setPage(0); }
+  const hasVisibleResultRef = useRef(Boolean(data));
+  hasVisibleResultRef.current = Boolean(data);
+  useEffect(() => {
+    const onAccountChanged = () => {
+      setResult(undefined);
+      setPage(0);
+      setAuthRequired(false);
+      setError(false);
+      setRetry(v => v + 1);
+    };
+    const unsubscribe = subscribePrivateCacheInvalidation(onAccountChanged);
+    window.addEventListener('motion:account-changed', onAccountChanged);
+    return () => { unsubscribe(); window.removeEventListener('motion:account-changed', onAccountChanged); };
+  }, []);
   useEffect(() => {
     if (!active) return;
-    let cancelled = false; setLoading(true); setError(false);
+    let cancelled = false;
+    const epoch = getPrivateCacheEpoch();
+    const current = () => !cancelled && epoch === getPrivateCacheEpoch();
+    const cached = cacheable
+      ? readSwrCache<{ assets: LibraryAsset[]; total: number; nextOffset: number | null }>('private', cacheKey)
+      : null;
+    if (cached) {
+      setResult(prev => prev && prev.key === requestKey ? prev : { ...cached, key: requestKey });
+      setLoading(false);
+    } else if (!hasVisibleResultRef.current) {
+      setLoading(true);
+    } else {
+      setLoading(true);
+    }
+    setError(false);
+    setAuthRequired(false);
     const timer = setTimeout(() => {
       void assetRequest<{ assets: LibraryAsset[]; total: number; nextOffset: number | null }>({
         action: 'list',
@@ -81,11 +158,28 @@ export function useAssetBrowser({ kind, revision = 0, active = true, lockedSourc
         offset: page * 40,
         limit: 40,
       })
-        .then(result => { if (!cancelled) setResult({ ...result, key: requestKey }); }).catch(() => { if (!cancelled) setError(true); }).finally(() => { if (!cancelled) setLoading(false); });
+        .then(next => {
+          if (!current()) return;
+          setAuthRequired(false);
+          if (cacheable) writeSwrCache('private', cacheKey, next);
+          setResult({ ...next, key: requestKey });
+        })
+        .catch((err: unknown) => {
+          if (!current()) return;
+          const status = (err as { status?: number } | null)?.status;
+          if (status === 401) {
+            setResult(undefined);
+            setAuthRequired(true);
+            setError(false);
+            return;
+          }
+          if (!cached) setError(true);
+        })
+        .finally(() => { if (current()) setLoading(false); });
     }, query ? 180 : 0);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [active, kind, effectiveAudioKind, query, source, sort, page, revision, retry, requestKey]);
-  return { kind, audioKind: effectiveAudioKind, setAudioKind, query, setQuery, source, setSource, sort, setSort, data, stale, loading: loading || (stale && !error), error, page, setPage, retry: () => setRetry(v => v + 1) };
+  }, [active, kind, effectiveAudioKind, query, source, sort, page, revision, retry, requestKey, cacheable, cacheKey]);
+  return { kind, audioKind: effectiveAudioKind, setAudioKind, query, setQuery, source, setSource, sort, setSort, data, stale, loading: loading || (stale && !error && !authRequired), error, authRequired, page, setPage, retry: () => setRetry(v => v + 1) };
 }
 type BrowserActions = {
   onOpen: (asset: LibraryAsset) => void;
@@ -93,15 +187,24 @@ type BrowserActions = {
   compact?: boolean;
   selectedId?: string;
   selectedIds?: ReadonlySet<string>;
+  attachedIds?: ReadonlySet<string>;
   onLoadedAssets?: (assets: LibraryAsset[]) => void;
 };
 export function AssetBrowser({ kind, revision, active, ...actions }: BrowserActions & { kind: AssetKind; revision?: number; active?: boolean }) {
   const browser = useAssetBrowser({ kind, revision, active });
   return <AssetBrowserContent browser={browser} {...actions} />;
 }
-export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false, selectedId, selectedIds, onLoadedAssets, toolbar, emptyContent, leadingTiles, hoverPreview = false }: BrowserActions & { browser: ReturnType<typeof useAssetBrowser>; toolbar?: ReactNode; emptyContent?: ReactNode; leadingTiles?: ReactNode; hoverPreview?: boolean }) {
+export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false, selectedId, selectedIds, attachedIds, onLoadedAssets, toolbar, emptyContent, leadingTiles, hoverPreview = false }: BrowserActions & { browser: ReturnType<typeof useAssetBrowser>; toolbar?: ReactNode; emptyContent?: ReactNode; leadingTiles?: ReactNode; hoverPreview?: boolean }) {
   const { t } = useI18n();
-  const { kind, query, setQuery, source, setSource, sort, setSort, data, stale, loading, error, page, setPage, retry } = browser;
+  const { kind, query, setQuery, source, setSource, sort, setSort, data, stale, loading, error, authRequired, page, setPage, retry } = browser;
+  const startSignIn = () => {
+    const loginUrl = buildLoginUrl(undefined, { hookId: 'assets_empty' });
+    if (isDesktopApp()) {
+      void startDesktopBrowserLogin({ loginUrl });
+      return;
+    }
+    window.location.assign(loginUrl);
+  };
   const [previewId, setPreviewId] = useState<string>();
   const canPreview = hoverPreview && !compact && !loading;
   useEffect(() => {
@@ -136,17 +239,21 @@ export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false
       <Select label={t('Sort')} value={sort} onCommit={setSort} options={[{ value: 'newest', label: t('Newest first') }, { value: 'oldest', label: t('Oldest first') }, { value: 'name', label: t('Name') }]} /></>}
       {(query || source !== 'all') && <Button variant="plain" className="om-nav-item" onClick={() => { setQuery(''); setSource('all'); }}>{t('Clear filters')}</Button>}
     </div>}
-    <div className="om-asset-results" aria-busy={loading} inert={stale && !error}>
-      {error && !leadingTiles ? <div className="om-empty"><RemixIcon name="error-warning-line" size={32} /><p>{t('Could not load assets')}</p><Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button></div>
+    <div className="om-asset-results" aria-busy={loading} inert={stale && !error && !authRequired}>
+      {authRequired && !leadingTiles ? <div className="om-empty om-asset-empty" data-guest-auth-guide="true"><RemixIcon name="lock-line" size={32} /><h2 className="om-subtitle">{t('Sign in to view your assets')}</h2><p className="om-muted">{t('Sign in with OpenDesign to view, upload, and manage your personal asset library.')}</p><Button variant="ghost" className="om-button h-auto" data-primary onClick={startSignIn}><RemixIcon name="login-box-line" size={16} />{t('Sign in with OpenDesign')}</Button></div>
+        : error && !leadingTiles ? <div className="om-empty"><RemixIcon name="error-warning-line" size={32} /><p>{t('Could not load assets')}</p><Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button></div>
         : !data && !leadingTiles ? <div className="om-asset-grid">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="om-asset-loading-card" />)}</div>
         : !data?.assets.length && !leadingTiles && emptyContent && !query && source === 'all' ? emptyContent
         : !data?.assets.length && !leadingTiles && onCreate && !query && source === 'all' && kind !== 'trash' ? <div className="om-asset-welcome"><span className="om-creation-kicker">{t('YOUR NEXT CREATION STARTS HERE')}</span><h2 className="om-title">{t('One idea. Endless possibilities.')}</h2><p className="om-muted">{t('Upload your own media or create an image, video or audio asset.')}</p><div className="om-asset-starters">{creationKinds.filter(k => kind === 'all' || kind === k.id).map(item => <Button variant="plain" className="om-creation-suggestion om-asset-starter" key={item.id} onClick={() => onCreate(item.id)}><CreationEmblem kind={item.id} /><strong>{t(item.title)}</strong><span className="om-muted">{t(item.hint)}</span><span className="om-asset-starter-action">{t(item.action)}<RemixIcon name="arrow-right-line" size={16} /></span></Button>)}</div></div>
         : !data?.assets.length && !leadingTiles ? <div className="om-empty om-asset-empty"><RemixIcon name={kind === 'trash' ? 'delete-bin-line' : 'image-line'} size={40} /><h2 className="om-subtitle">{t(query || source !== 'all' ? 'No matching assets' : kind === 'trash' ? 'Trash is empty' : 'Your next idea starts here')}</h2><p className="om-muted">{t(kind === 'trash' ? 'Assets moved to trash can be restored.' : 'Upload your own media or create an image, video or audio asset.')}</p></div>
-        : <>{data && data.total > 0 && <p className="om-muted">{t('{count} assets', { count: data.total })}</p>}<div className="om-asset-grid">{leadingTiles}{data?.assets.map(asset => <div key={asset.id} className="om-asset-tile om-card"><Button variant="plain" className="om-nav-item om-asset-open" onClick={() => onOpen(asset)} aria-label={asset.name} aria-current={selectedId === asset.id || selectedIds?.has(asset.id) ? 'true' : undefined}
+        : <>{data && data.total > 0 && <p className="om-muted">{t('{count} assets', { count: data.total })}</p>}<div className="om-asset-grid">{leadingTiles}{data?.assets.map(asset => {
+          const isAttached = Boolean(attachedIds?.has(asset.id));
+          return <div key={asset.id} className="om-asset-tile om-card" data-attached={isAttached || undefined}><Button variant="plain" className="om-nav-item om-asset-open" onClick={() => onOpen(asset)} aria-label={asset.name} aria-current={selectedId === asset.id ? 'true' : undefined} aria-pressed={selectedIds ? selectedIds.has(asset.id) : undefined}
           onPointerEnter={event => { if (event.pointerType !== 'touch') preview(asset); }} onPointerLeave={() => setPreviewId(undefined)} onPointerCancel={() => setPreviewId(undefined)}
           onFocus={event => { if (event.currentTarget.matches(':focus-visible')) preview(asset); }} onBlur={() => setPreviewId(undefined)}>
-          <AssetPreview asset={asset} previewing={canPreview && previewId === asset.id} /><span className="om-asset-tile-caption"><AssetTitle name={asset.name} />{!compact && <span className="om-muted">{t(assetVersion(asset)?.source === 'upload' ? 'Local upload' : 'AI generated')} · V{asset.versions.findIndex(v => v.id === asset.currentVersionId) + 1}</span>}</span>
-        </Button></div>)}</div>{data && (page > 0 || data.nextOffset !== null) && <div className="om-asset-pagination"><Button variant="ghost" className="om-button h-auto" disabled={!page || loading} onClick={() => setPage(v => v - 1)}>{t('Previous')}</Button><span className="om-muted">{page + 1}</span><Button variant="ghost" className="om-button h-auto" disabled={data.nextOffset === null || loading} onClick={() => setPage(v => v + 1)}>{t('Next')}</Button></div>}</>}
+          <AssetPreview asset={asset} previewing={canPreview && previewId === asset.id} /><span className="om-asset-tile-caption"><AssetTitle name={asset.name} />{!compact && <span className="om-muted">{isAttached ? t('Already attached') : `${t(assetVersion(asset)?.source === 'upload' ? 'Local upload' : 'AI generated')} · V${asset.versions.findIndex(v => v.id === asset.currentVersionId) + 1}`}</span>}</span>
+        </Button></div>;
+        })}</div>{data && (page > 0 || data.nextOffset !== null) && <div className="om-asset-pagination"><Button variant="ghost" className="om-button h-auto" disabled={!page || loading} onClick={() => setPage(v => v - 1)}>{t('Previous')}</Button><span className="om-muted">{page + 1}</span><Button variant="ghost" className="om-button h-auto" disabled={data.nextOffset === null || loading} onClick={() => setPage(v => v + 1)}>{t('Next')}</Button></div>}</>}
     </div>
   </section>;
 }
@@ -155,8 +262,11 @@ export function AssetPicker({
   onPick,
   onPickMany,
   multiple = false,
+  maxSelect,
+  attachedVersionKeys,
   title = 'Choose an asset',
   confirmLabel = 'Use selected version',
+  multiConfirmLabel = 'Import ({count})',
   busyLabel = 'Working…',
   busy = false,
   revision = 0,
@@ -164,57 +274,135 @@ export function AssetPicker({
 }: {
   imageOnly?: boolean;
   multiple?: boolean;
+  maxSelect?: number;
+  attachedVersionKeys?: ReadonlySet<string>;
   onClose: () => void;
   onPick?: (reference: AssetReference, asset: LibraryAsset) => void;
   onPickMany?: (items: { reference: AssetReference; asset: LibraryAsset }[]) => void;
   title?: string;
   confirmLabel?: string;
+  multiConfirmLabel?: string;
   busyLabel?: string;
   busy?: boolean;
   revision?: number;
 }) {
   const { t } = useI18n(), [kind, setKind] = useState<AssetKind>(imageOnly ? 'image' : 'all'), [selected, setSelected] = useState<LibraryAsset>(), [version, setVersion] = useState('');
-  const [selectedMap, setSelectedMap] = useState<Map<string, LibraryAsset>>(() => new Map());
+  const [selectedMap, setSelectedMap] = useState<Map<string, { asset: LibraryAsset; versionId: string }>>(() => new Map());
+  const [statusNotice, setStatusNotice] = useState<'limit' | 'attached' | undefined>();
   const [loadedAssets, setLoadedAssets] = useState<LibraryAsset[]>([]);
   const selectedIds = useMemo(() => new Set(selectedMap.keys()), [selectedMap]);
   const selectedList = useMemo(() => Array.from(selectedMap.values()), [selectedMap]);
-  const allLoadedSelected = loadedAssets.length > 0 && loadedAssets.every(asset => selectedMap.has(asset.id));
+  const defaultVersionFor = useCallback((asset: LibraryAsset): string | undefined => {
+    if (!attachedVersionKeys) return asset.currentVersionId;
+    return attachedVersionKeys.has(`${asset.id}/${asset.currentVersionId}`) ? undefined : asset.currentVersionId;
+  }, [attachedVersionKeys]);
+  const attachedIds = useMemo(() => {
+    if (!attachedVersionKeys || !attachedVersionKeys.size) return undefined;
+    const ids = new Set<string>();
+    for (const asset of loadedAssets) {
+      if (!defaultVersionFor(asset)) ids.add(asset.id);
+    }
+    return ids.size ? ids : undefined;
+  }, [attachedVersionKeys, defaultVersionFor, loadedAssets]);
+  const selectableLoadedAssets = useMemo(
+    () => (attachedIds ? loadedAssets.filter(asset => !attachedIds.has(asset.id)) : loadedAssets),
+    [attachedIds, loadedAssets],
+  );
+  const allLoadedSelected = selectableLoadedAssets.length > 0 && selectableLoadedAssets.every(asset => selectedMap.has(asset.id));
+
+  useEffect(() => {
+    if (!multiple) return;
+    setSelectedMap(prev => {
+      let changed = false;
+      const next = new Map<string, { asset: LibraryAsset; versionId: string }>();
+      for (const [id, entry] of prev) {
+        if (attachedVersionKeys?.has(`${entry.asset.id}/${entry.versionId}`)) {
+          const fallback = defaultVersionFor(entry.asset);
+          if (!fallback) { changed = true; continue; }
+          if (fallback !== entry.versionId) {
+            next.set(id, { asset: entry.asset, versionId: fallback });
+            changed = true;
+            continue;
+          }
+        }
+        if (maxSelect !== undefined && next.size >= maxSelect) {
+          changed = true;
+          break;
+        }
+        next.set(id, entry);
+      }
+      return changed ? next : prev;
+    });
+  }, [attachedVersionKeys, defaultVersionFor, maxSelect, multiple]);
 
   const pick = useCallback((asset: LibraryAsset) => {
     if (busy) return;
     if (multiple) {
-      setSelectedMap(prev => {
-        const next = new Map(prev);
-        if (next.has(asset.id)) {
+      if (selectedMap.has(asset.id)) {
+        setStatusNotice(undefined);
+        setSelectedMap(prev => {
+          if (!prev.has(asset.id)) return prev;
+          const next = new Map(prev);
           next.delete(asset.id);
-        } else {
-          next.set(asset.id, asset);
-          if (next.size === 1) setVersion(asset.currentVersionId);
-        }
+          return next;
+        });
+        return;
+      }
+      const chosenVersion = defaultVersionFor(asset);
+      if (!chosenVersion) {
+        setStatusNotice('attached');
+        return;
+      }
+      if (maxSelect !== undefined && selectedMap.size >= maxSelect) {
+        setStatusNotice('limit');
+        return;
+      }
+      setStatusNotice(undefined);
+      setSelectedMap(prev => {
+        if (prev.has(asset.id) || (maxSelect !== undefined && prev.size >= maxSelect)) return prev;
+        const next = new Map(prev);
+        next.set(asset.id, { asset, versionId: chosenVersion });
         return next;
       });
       return;
     }
     setSelected(asset);
-    setVersion(asset.currentVersionId);
-  }, [busy, multiple]);
+    setVersion(defaultVersionFor(asset) ?? asset.currentVersionId);
+  }, [busy, defaultVersionFor, maxSelect, multiple, selectedMap]);
 
   const toggleSelectAllLoaded = useCallback(() => {
-    if (busy || loadedAssets.length === 0) return;
+    if (busy || selectableLoadedAssets.length === 0) return;
+    setStatusNotice(undefined);
     setSelectedMap(prev => {
       const next = new Map(prev);
-      if (loadedAssets.every(asset => next.has(asset.id))) {
-        for (const asset of loadedAssets) next.delete(asset.id);
+      if (selectableLoadedAssets.every(asset => next.has(asset.id))) {
+        for (const asset of selectableLoadedAssets) next.delete(asset.id);
       } else {
-        for (const asset of loadedAssets) next.set(asset.id, asset);
-      }
-      if (next.size === 1) {
-        const [only] = next.values();
-        setVersion(only.currentVersionId);
+        for (const asset of selectableLoadedAssets) {
+          if (maxSelect !== undefined && next.size >= maxSelect) break;
+          if (next.has(asset.id)) continue;
+          const chosenVersion = defaultVersionFor(asset);
+          if (chosenVersion) next.set(asset.id, { asset, versionId: chosenVersion });
+        }
       }
       return next;
     });
-  }, [busy, loadedAssets]);
+  }, [busy, defaultVersionFor, maxSelect, selectableLoadedAssets]);
+
+  const updateSelectedVersion = useCallback((assetId: string, nextVersionId: string) => {
+    if (attachedVersionKeys?.has(`${assetId}/${nextVersionId}`)) {
+      setStatusNotice('attached');
+      return;
+    }
+    setStatusNotice(undefined);
+    setSelectedMap(prev => {
+      const existing = prev.get(assetId);
+      if (!existing || existing.versionId === nextVersionId) return prev;
+      const next = new Map(prev);
+      next.set(assetId, { ...existing, versionId: nextVersionId });
+      return next;
+    });
+  }, [attachedVersionKeys]);
 
   return <SettingsDialog title={t(title)} onClose={onClose}><div className="om-asset-picker">
     {!imageOnly && (
@@ -222,11 +410,11 @@ export function AssetPicker({
         <div className="om-asset-tabs">{assetKinds.map(item => <Button variant="plain" key={item.id} className="om-nav-item" disabled={busy} aria-pressed={kind === item.id} onClick={() => setKind(item.id)}>{t(item.label)}</Button>)}</div>
         {multiple && (
           <div className="om-asset-picker-bulk">
-            <Button variant="secondary" size="sm" type="button" disabled={busy || loadedAssets.length === 0} onClick={toggleSelectAllLoaded}>
-              {t(allLoadedSelected ? 'Deselect all' : 'Select all ({count})', { count: loadedAssets.length })}
+            <Button variant="secondary" size="sm" type="button" disabled={busy || selectableLoadedAssets.length === 0} onClick={toggleSelectAllLoaded}>
+              {t(allLoadedSelected ? 'Deselect all' : 'Select all ({count})', { count: selectableLoadedAssets.length })}
             </Button>
             {selectedMap.size > 0 && (
-              <Button variant="ghost" size="sm" type="button" disabled={busy} onClick={() => setSelectedMap(new Map())}>
+              <Button variant="ghost" size="sm" type="button" disabled={busy} onClick={() => { setSelectedMap(new Map()); setStatusNotice(undefined); }}>
                 {t('Clear')}
               </Button>
             )}
@@ -238,37 +426,48 @@ export function AssetPicker({
       kind={kind}
       onOpen={pick}
       revision={revision}
+      selectedId={!multiple ? selected?.id : undefined}
       selectedIds={multiple ? selectedIds : undefined}
-      onLoadedAssets={multiple ? setLoadedAssets : undefined}
+      attachedIds={attachedIds}
+      onLoadedAssets={multiple || Boolean(attachedVersionKeys?.size) ? setLoadedAssets : undefined}
     />
     {multiple ? (
       <div className="om-asset-picker-selection">
         {selectedList.length === 1 ? (
           <>
-            <strong>{selectedList[0].name}</strong>
+            <strong>{selectedList[0].asset.name}</strong>
             <Select
               disabled={busy}
               label={t('Version')}
-              value={version && selectedList[0].versions.some(v => v.id === version) ? version : selectedList[0].currentVersionId}
-              onCommit={setVersion}
-              options={selectedList[0].versions.map((v, i) => ({ value: v.id, label: `V${i + 1}` }))}
+              value={selectedList[0].versionId}
+              onCommit={nextVersionId => updateSelectedVersion(selectedList[0].asset.id, nextVersionId)}
+              options={selectedList[0].asset.versions.map((v, i) => ({ value: v.id, label: `V${i + 1}` }))}
             />
+            {maxSelect !== undefined && <span className="om-muted om-asset-picker-count">{t('{count} / {max} selected', { count: 1, max: maxSelect })}</span>}
           </>
         ) : selectedList.length > 1 ? (
-          <strong>{t('{count} selected', { count: selectedList.length })}</strong>
+          <strong>{maxSelect !== undefined ? t('{count} / {max} selected', { count: selectedList.length, max: maxSelect }) : t('{count} selected', { count: selectedList.length })}</strong>
         ) : (
-          <span className="om-muted">{t('Click items to select one, several, or all assets.')}</span>
+          <span className="om-muted">{maxSelect !== undefined ? t('Select up to {count} images.', { count: maxSelect }) : t('Click items to select one, several, or all assets.')}</span>
         )}
+        {statusNotice && <span className="om-muted" role="status">{t(statusNotice === 'attached' ? 'Already attached' : 'Reference limit reached.')}</span>}
         <div className="om-asset-picker-footer-actions">
-          <Button
-            variant="secondary"
-            size="sm"
-            type="button"
-            disabled={busy || loadedAssets.length === 0}
-            onClick={() => onPickMany?.(loadedAssets.map(asset => ({ reference: { assetId: asset.id, versionId: asset.currentVersionId }, asset })))}
-          >
-            {t('Import all ({count})', { count: loadedAssets.length })}
-          </Button>
+          {imageOnly && selectedList.length > 0 && (
+            <Button variant="ghost" size="sm" type="button" disabled={busy} onClick={() => { setSelectedMap(new Map()); setStatusNotice(undefined); }}>
+              {t('Clear')}
+            </Button>
+          )}
+          {maxSelect === undefined && (
+            <Button
+              variant="secondary"
+              size="sm"
+              type="button"
+              disabled={busy || selectableLoadedAssets.length === 0}
+              onClick={() => onPickMany?.(selectableLoadedAssets.map(asset => ({ reference: { assetId: asset.id, versionId: defaultVersionFor(asset) ?? asset.currentVersionId }, asset })))}
+            >
+              {t('Import all ({count})', { count: selectableLoadedAssets.length })}
+            </Button>
+          )}
           <Button
             variant="primary"
             size="sm"
@@ -276,17 +475,11 @@ export function AssetPicker({
             disabled={busy || selectedList.length === 0}
             aria-busy={busy}
             onClick={() => {
-              if (selectedList.length === 1) {
-                const only = selectedList[0];
-                const chosenVersion = version && only.versions.some(v => v.id === version) ? version : only.currentVersionId;
-                onPickMany?.([{ reference: { assetId: only.id, versionId: chosenVersion }, asset: only }]);
-              } else {
-                onPickMany?.(selectedList.map(asset => ({ reference: { assetId: asset.id, versionId: asset.currentVersionId }, asset })));
-              }
+              onPickMany?.(selectedList.map(({ asset, versionId }) => ({ reference: { assetId: asset.id, versionId }, asset })));
             }}
           >
             {busy && <RemixIcon name="loader-4-line" size={16} className="animate-spin motion-reduce:animate-none" />}
-            {t(busy ? busyLabel : 'Import ({count})', { count: selectedList.length })}
+            {t(busy ? busyLabel : multiConfirmLabel, { count: selectedList.length })}
           </Button>
         </div>
       </div>
